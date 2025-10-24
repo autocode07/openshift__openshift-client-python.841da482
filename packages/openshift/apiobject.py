@@ -523,23 +523,22 @@ class APIObject:
         return r
 
     def delete(self, ignore_not_found=False, cmd_args=None):
-        """
-        :param ignore_not_found: If true, no error will be raised if the object cannot be found.
-        :param cmd_args: An optional list of additional arguments to pass on the command line
-        :return:
-        """
+            """
+            :param ignore_not_found: If true, no error will be raised if the object cannot be found.
+            :param cmd_args: An optional list of additional arguments to pass on the command line
+            :return:
+            """
+            r = Result("delete")
+            base_args = ["-o=name"]
 
-        r = Result("delete")
-        base_args = ["-o=name"]
+            if ignore_not_found is True:
+                base_args.append("--ignore-not-found")
 
-        if ignore_not_found is True:
-            base_args.append("--ignore-not-found")
-
-        r.add_action(oc_action(self.context, "delete",
-                               cmd_args=[self.qname(), base_args, cmd_args],
-                               namespace=self.namespace(if_missing=None)))
-        r.fail_if("Error deleting object")
-        return r
+            r.add_action(oc_action(self.context, "delete",
+                                   cmd_args=[self.qname(), base_args, cmd_args],
+                                   namespace=self.namespace(if_missing=None)))
+            r.fail_if("Error deleting object")
+            return r
 
     def refresh(self):
         """
