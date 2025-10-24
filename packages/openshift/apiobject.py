@@ -151,34 +151,6 @@ class APIObject:
         return _access_field(self.model.apiVersion,
                              "Object model does not contain .apiVersion", if_missing=if_missing, lowercase=lowercase)
 
-    def group(self, prefix_dot=False, lowercase=True, if_missing=_DEFAULT):
-        """
-        Return the API object's group if it possesses an apiVersion field.
-        If it does not contain apiVersion field, returns if_missing. When if_missing not specified, throws a ModelError.
-        If apiVersion is a non-group version, an empty string is returned.
-        :param prefix_dot: Returns '.[group]' for resources with groups, but '' for those without. Convenience
-         for appending to grouped/ungrouped resource names.
-        :param if_missing: Value to return if apiVesion is not present in Model.
-        :param lowercase: Whether kind should be returned in lowercase.
-        :return: The kind or if_missing.
-        """
-        apiVersion = self.apiVersion(lowercase=lowercase, if_missing=None)
-        if apiVersion is None:
-            if if_missing is _DEFAULT:
-                raise ModelError("Unable to find apiVersion in object")
-            else:
-                return if_missing
-
-        # Otherwise, we have an apiVersion field to parse
-        if '/' not in apiVersion:
-            return ''
-
-        group = apiVersion.split('/')[0]
-        if prefix_dot:
-            return '.{}'.format(group)
-
-        return group
-
     def is_kind(self, test_kind_or_kind_list):
         """
         apiobj.is_kind('pod')  or  apiobj.is_kind(['pod', 'ds'])
@@ -260,28 +232,6 @@ class APIObject:
         """
         return self.qkind() + '/' + self.name()
 
-    def _object_def_action(self, verb, auto_raise=True, cmd_args=None):
-        """
-        :param verb: The verb to execute
-        :param auto_raise: If True, any failed action will cause an exception to be raised automatically.
-        :param cmd_args: An optional list of additional arguments to pass on the command line
-        :return: The Result
-        :rtype: Result
-        """
-        # Convert Model into a dict
-        content = self.as_dict()
-
-        base_args = list()
-        base_args.extend(["-o=name", "-f", "-"])
-        result = Result(verb)
-        result.add_action(oc_action(self.context, verb, cmd_args=[base_args, cmd_args],
-                                    stdin_obj=content, namespace=self.namespace(if_missing=None)))
-
-        if auto_raise:
-            result.fail_if("Error during object {}".format(verb))
-
-        return result
-
     def self_selector(self):
         """
         :return: Returns a selector that selects this exact receiver
@@ -351,109 +301,6 @@ class APIObject:
             r.fail_if('Error describing object')
 
         return (r.out() + '\n' + r.err()).strip()
-
-    def logs(self, timestamps=False, previous=False, since=None, limit_bytes=None, tail=-1, cmd_args=None,
-             try_longshots=True):
-        """
-        Attempts to collect logs from running pods associated with this resource. Supports
-        daemonset, statefulset, deploymentconfig, deployment, replicationcontroller, replicationset,
-        buildconfig, build, pod.
-
-        If a resource is associated with many pods, all pods owned by that resource will be individually
-        scraped for logs. For example, if a daemonset is specified, an invocation of `oc logs ...` will be
-        made for each pod associated with that daemonset -- this is different from the output of
-        `oc logs ds/name`.
-
-        If try_longshots==True, logs can also be collected to for any object which directly
-        owns pods or responds successfully with "oc logs kind/name".
-
-        Since pods can be pending or otherwise unable to deliver logs, if an error is encountered during
-        an 'oc logs' invocation, the stderr will be considered the 'logs' of the object. In other words, oc
-        returning an error will not terminate this function.
-
-        :param cmd_args: An optional list of additional arguments to pass on the command line
-
-        :param try_longshots: If True, an attempt we will be made to collect logs from resources which the library does
-        not natively understand to possess logs. If False and the object is not recognized, an empty dict will be
-        returned.
-
-        :return: Returns a dict of {<fully-qualified-name> -> <log output>}. The fully qualified name will be
-        a human readable, unique identifier containing namespace, object, and container-name (when applicable).
-        """
-        log_aggregation = {}
-
-        def add_entry(collection, entry_key, action):
-            entry = action.out
-            if action.status != 0:
-                entry += u'\n>>>>Error during log collection rc={}<<<<\n{}\n'.format(action.status, action.err)
-            entry = entry.strip().replace('\r\n', '\n')
-            collection[entry_key] = entry
-
-        base_args = list()
-
-        if previous:
-            base_args.append('-p')
-
-        if since:
-            base_args.append('--since={}'.format(since))
-
-        if limit_bytes:
-            base_args.append('--limit-bytes={}'.format(limit_bytes))
-
-        if timestamps:
-            base_args.append('--timestamps')
-
-        base_args.append('--tail={}'.format(tail))
-
-        pod_list = []
-
-        if kind_matches(self.kind(), 'pod'):
-            pod_list.append(self)
-
-        elif kind_matches(self.kind(), ['ds', 'statefulset']):
-            pod_list.extend(self.get_owned('pod'))
-
-        elif kind_matches(self.kind(), 'deployment'):
-            for rs in self.get_owned('rs'):
-                pod_list.extend(rs.get_owned('pod'))
-
-        elif kind_matches(self.kind(), 'dc'):
-            for rc in self.get_owned('rc'):
-                pod_list.extend(rc.get_owned('pod'))
-
-        elif kind_matches(self.kind(), ['rs', 'rc']):
-            pod_list.extend(self.get_owned('pod'))
-
-        elif kind_matches(self.kind(), ['bc', 'build']):
-            action = oc_action(self.context, "logs", cmd_args=[base_args, cmd_args, self.qname()],
-                               namespace=self.namespace(if_missing=None))
-            add_entry(log_aggregation, self.fqname(), action)
-
-        else:
-            if try_longshots:
-                # If the kind directly owns pods, we can find the logs for it
-                pod_list.extend(self.get_owned('pod'))
-                if not pod_list:
-                    # Just try to collect logs and see what happens
-                    action = oc_action(self.context, "logs", cmd_args=[base_args, cmd_args, self.qname()],
-                                       namespace=self.namespace(if_missing=None))
-                    add_entry(log_aggregation, self.fqname(), action)
-                else:
-                    # We don't recognize kind and we aren't taking longshots.
-                    return dict()
-
-        for pod in pod_list:
-            for container in pod.model.spec.containers:
-                action = oc_action(self.context, "logs",
-                                   cmd_args=[base_args, cmd_args, pod.qname(), '-c', container.name,
-                                             '--namespace={}'.format(pod.namespace())],
-                                   no_namespace=True  # Namespace is included in cmd_args, do not use context
-                                   )
-                # Include self.fqname() to let reader know how we actually found this pod (e.g. from a dc).
-                key = '{}->{}({})'.format(self.fqname(), pod.qname(), container.name)
-                add_entry(log_aggregation, key, action)
-
-        return log_aggregation
 
     def print_logs(self, stream=sys.stderr, timestamps=False, previous=False, since=None, limit_bytes=None, tail=-1,
                    cmd_args=None, try_longshots=True):
@@ -665,64 +512,6 @@ class APIObject:
 
         r.fail_if("Error running patch on objects")
         return r
-
-    def elements(self, cls=None):
-        """
-        :param cls A custom subclass of APIObject to return in place of APIObjects
-        :return: Returns a python list of APIObjects. If receiver is an OpenShift 'List', each element will be
-        added to the returned list. If the receiver is not of kind List, the [self] will be returned.
-        """
-        self_kind = self.kind(lowercase=False)
-        if self_kind.endswith('List'):  # e.g. "List", "PodList", "NodeList"
-            item_kind = self_kind[
-                        :-4]  # strip 'List' off the end. This may leave '' or the kind of elements in the list
-        else:
-            return [self]
-
-        l = []
-        for e in self.model['items']:
-            d = e._primitive()
-
-            # If not an empty string, set the kind in the underlying object. This is because of the odd
-            # way `oc adm manage-node --list-pods <node> -o=yaml` returns yaml for each pod, but without
-            # a 'kind' in the object markup. So, if we get a 'PodList', set the kind before making into apiobjects.
-            if item_kind:
-                d['kind'] = item_kind
-
-            if cls is not None:
-                obj = cls(d)
-            else:
-                obj = APIObject(d)
-
-            l.append(obj)
-
-        return l
-
-    def process(self, parameters=None, cmd_args=None):
-
-        """
-        Assumes this APIObject is a template and runs oc process against it.
-        :param parameters: An optional dict of parameters to supply the process command
-        :param cmd_args: An optional list of additional arguments to pass on the command line
-        :return: A list of apiobjects resulting from processing this template.
-        """
-
-        if parameters is None:
-            parameters = {}
-
-        template = self.model._primitive()
-        base_args = list()
-        base_args.append("-o=json")
-
-        for k, v in parameters.items():
-            base_args.append("-p")
-            base_args.append(k + "=" + v)
-
-        # Convert python object into a json string
-        r = Result("process")
-        r.add_action(oc_action(self.context, "process", cmd_args=["-f", "-", base_args, cmd_args], stdin_obj=template))
-        r.fail_if("Error processing template")
-        return APIObject(string_to_model=r.out()).elements()
 
     def do_i_own(self, apiobj):
 
