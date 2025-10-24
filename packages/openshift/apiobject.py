@@ -48,8 +48,6 @@ def _as_model(obj):
     :param obj: The object to return as a Model
     :return: Return the object as a Model. If object is already a Model, just returns it.
     """
-    if isinstance(obj, (Model, ListModel)):
-        return obj
 
     if isinstance(obj, list):
         return ListModel(obj)
