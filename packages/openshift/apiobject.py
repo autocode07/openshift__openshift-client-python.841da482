@@ -542,12 +542,6 @@ class APIObject:
         return r
 
     def refresh(self):
-        """
-        Refreshes this APIObject's cache of the object it represents from the server.
-        :return: self
-        """
-        r = Result("refresh")
-        base_args = ["-o=json"]
 
         for attempt in reversed(list(range(9))):
             r_action = oc_action(self.context, "get",
@@ -561,9 +555,15 @@ class APIObject:
                 break
 
             time.sleep(1)
+        """
+        Refreshes this APIObject's cache of the object it represents from the server.
+        :return: self
+        """
+        base_args = ["-o=json"]
 
         r.fail_if("Error refreshing object content")
         return self
+        r = Result("refresh")
 
     def current(self, ignore_not_found=False):
         """
