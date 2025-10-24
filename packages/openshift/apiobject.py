@@ -849,10 +849,10 @@ class APIObject:
         elif this_kind.startswith("statefulset"):
             labels["statefulset.kubernetes.io/pod-name"] = name
         elif this_kind.startswith("job"):
-            labels["job-name"] = name
-        else:
             raise OpenShiftPythonException(
                 "Unknown how to find {} resources to related to kind: {}".format(find_kind, this_kind))
+        else:
+            labels["job-name"] = name
 
         return selector(find_kind, labels=labels, static_context=self.context)
 
