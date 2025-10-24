@@ -258,7 +258,7 @@ class APIObject:
         """
         :return: Returns the qualified name of the object (kind[.group]/name).
         """
-        return self.qkind() + '/' + self.name()
+        return '{}/{}'.format(self.qkind(), self.name())
 
     def _object_def_action(self, verb, auto_raise=True, cmd_args=None):
         """
